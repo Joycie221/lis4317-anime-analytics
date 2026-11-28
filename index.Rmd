@@ -1,0 +1,243 @@
+---
+title: "Studio Prestige vs. Output Volume: A Visual Analytics Study of TV Anime (2005–2025)"
+author: "Joyce Luo"
+date: "2026-11-28"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 9,
+  fig.height = 5.5,
+  dpi = 300
+)
+library(tidyverse)
+```
+
+## 1. Project Documentation
+
+### Research Question & Problem Description
+In the modern anime industry, animation studios generally follow one of two production strategies: a **boutique model** focused on a small slate of carefully scheduled releases, or a **high-volume model** that delivers multiple television series every year. This project evaluates whether high production volume comes at the expense of critical viewer reception and quality consistency. Specifically, I investigate:
+
+> **Research Question:** *How do major anime studios compare in median viewer rating, deviation from the industry average, and score consistency, and how has annual TV output shifted across boutique versus high-volume studios between 2005 and 2025?*
+
+### Dataset & Preparation
+The dataset is sourced from Kaggle's *Top 15,000 Ranked Anime Dataset* (compiled from MyAnimeList), which originally contains 15,000 titles and 24 variables. To satisfy project guidelines and focus strictly on television broadcasts with reliable audience sample sizes, I subset the data to **10 core variables** (`name`, `type`, `source`, `studios`, `score`, `scored_by`, `members`, `favorites`, `episodes`, and `premiered`) and applied the following filters:
+
+* Restricted `type` to `"TV"` series.
+* Filtered for `scored_by >= 1000` to prevent obscure series with tiny voter counts from skewing studio averages.
+* Parsed the `premiered` field into `season` and `year`, restricting the timeframe to **2005–2025** ($n = 3,231$ qualifying TV series, with an overall industry mean score of **7.05** and median of **7.07**).
+* Extracted the primary (`lead_studio`) credit and limited studio-level rankings to established studios with **at least 15 qualifying TV productions** ($n = 60$ studios).
+
+```{r data-prep}
+anime_raw <- read_csv("top_15000_anime.csv")
+
+anime_clean <- anime_raw %>%
+  select(name, type, source, studios, score, scored_by, members, favorites, episodes, premiered) %>%
+  filter(
+    type == "TV",
+    !is.na(score),
+    !is.na(studios),
+    !is.na(premiered),
+    scored_by >= 1000
+  ) %>%
+  separate_wider_delim(premiered, delim = " ", names = c("season", "year"), too_few = "align_start") %>%
+  mutate(
+    year = as.numeric(year),
+    lead_studio = str_trim(str_split_i(studios, ",", 1))
+  ) %>%
+  filter(year >= 2005 & year <= 2025)
+
+industry_mean <- mean(anime_clean$score, na.rm = TRUE)
+
+studio_summary <- anime_clean %>%
+  group_by(lead_studio) %>%
+  summarise(
+    n_series = n(),
+    mean_score = mean(score, na.rm = TRUE),
+    median_score = median(score, na.rm = TRUE),
+    sd_score = sd(score, na.rm = TRUE),
+    total_members = sum(members, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  filter(n_series >= 15) %>%
+  mutate(score_diff = mean_score - industry_mean)
+```
+
+### Related Work
+This analysis builds directly on the visual analytics frameworks covered in class—specifically Stephen Few's principles for **ranking**, **deviation analysis**, **distribution**, and **time-series small multiples**, as well as Edward Tufte's emphasis on maximizing the **data-to-ink ratio** and eliminating **lie factors**. 
+
+An existing visual analytics project that inspired this layout is *past LIS 4317 student Albert Brigino's Fall 2021 visual analytics study*, which demonstrated how pairing summary rankings with distribution plots prevents a single hit title from masking underlying variance.
+
+### Technical Solution & Methodology
+All data wrangling and visualization were executed in **RStudio** using `tidyverse` (`dplyr`, `tidyr`, `stringr`, and `ggplot2`). Rather than relying on a single aggregate metric, I combined four analytical methods from our coursework:
+
+1. **Ranking (Cleveland Dot Plot):** Ranks the top 15 studios by median score while encoding production volume via point size.
+2. **Deviation Analysis (Diverging Bar Chart):** Evaluates the 20 highest-volume studios against the overall TV industry baseline (`0.00` deviation = `7.05` mean score).
+3. **Distribution Analysis (Horizontal Boxplots):** Examines interquartile range (IQR) and outliers across the top 10 studios to measure consistency.
+4. **Time Series & Multivariate Analysis (Small Multiples):** Tracks annual TV output across six prominent studios from 2005 to 2025.
+
+---
+
+## 2. Visual Analytics & Discussion
+
+### Figure 1: Studio Ranking by Median Score (Ranking)
+
+```{r fig1-ranking}
+top_15_median <- studio_summary %>%
+  arrange(desc(median_score), desc(mean_score)) %>%
+  slice_head(n = 15)
+
+ggplot(top_15_median, aes(x = median_score, y = reorder(lead_studio, median_score))) +
+  geom_segment(aes(x = 7.0, xend = median_score, yend = lead_studio), color = "gray80", linewidth = 0.7) +
+  geom_point(aes(size = n_series), color = "#CD2626") +
+  geom_text(aes(label = sprintf("%.2f", median_score)), hjust = -0.4, size = 3.2) +
+  scale_x_continuous(limits = c(7.0, 8.35), breaks = seq(7.0, 8.2, 0.2)) +
+  labs(
+    title = "Top 15 Anime Studios by Median Viewer Score (2005–2025)",
+    subtitle = "TV series with ≥1,000 ratings among studios with ≥15 productions (60 qualifying studios)",
+    x = "Median MyAnimeList Score (1–10 Scale)",
+    y = NULL,
+    size = "TV Series Count",
+    caption = "Source: MyAnimeList Top 15,000 Dataset | Dot plot preserves positional encoding without bar-length distortion"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    plot.title.position = "plot",
+    plot.caption.position = "plot",
+    plot.title = element_text(face = "bold", size = 12.5),
+    plot.subtitle = element_text(size = 9.5),
+    plot.caption = element_text(size = 8.5, hjust = 0),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+```
+
+* **Design Justification:** A sorted **Cleveland dot plot** was selected over a bar chart to avoid creating a **Lie Factor**. Because MyAnimeList scores cluster tightly between `7.0` and `8.2`, truncating a bar chart's axis at `7.0` would visually exaggerate small rating differences through bar length. Dot plots encode values strictly by position along a common scale, allowing a zoomed-in x-axis without distortion while simultaneously encoding series count (`n_series`) via point area.
+* **Findings:** **ufotable** holds the highest median score (**8.12** across 16 series), followed closely by **Kyoto Animation** (**7.86** across 31 series) and **Bones** (**7.83** across 60 series). Notably, **A-1 Pictures** is the only studio in the top 15 with more than 100 TV productions (105 series, median **7.41**).
+
+---
+
+### Figure 2: High-Volume Studios vs. Industry Baseline (Deviation Analysis)
+
+```{r fig2-deviation}
+top_20_volume <- studio_summary %>%
+  slice_max(order_by = n_series, n = 20)
+
+ggplot(top_20_volume, aes(x = score_diff, y = reorder(lead_studio, score_diff), fill = score_diff > 0)) +
+  geom_col(width = 0.7) +
+  geom_vline(xintercept = 0, color = "gray20", linewidth = 0.8) +
+  scale_fill_manual(values = c("TRUE" = "#8968CD", "FALSE" = "#FFD700"), guide = "none") +
+  labs(
+    title = "High-Volume Studios: Mean Score Deviation from Industry Average",
+    subtitle = sprintf("Top 20 studios by TV output compared against overall TV mean (%.2f)", industry_mean),
+    x = "Score Difference from Industry Mean",
+    y = NULL,
+    caption = "Source: MyAnimeList Top 15,000 Dataset | Purple = Above Industry Mean, Gold = Below Industry Mean"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    plot.title.position = "plot",
+    plot.caption.position = "plot",
+    plot.title = element_text(face = "bold", size = 12.5),
+    plot.subtitle = element_text(size = 9.5),
+    plot.caption = element_text(size = 8.5, hjust = 0),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+```
+
+* **Design Justification:** A **diverging bar chart** anchored at `0.00` (representing the `7.05` TV industry mean) directly applies Stephen Few's best practice for deviation analysis. Pre-attentive color encoding (purple for positive deviation, gold for negative deviation) separates above-average and below-average performers immediately without requiring a separate legend box, improving the data-to-ink ratio.
+* **Findings:** High output does not automatically guarantee low scores—13 of the 20 highest-output studios beat the industry mean, led by **Bones** (**+0.57**) and **Production I.G** (**+0.52**). However, seven prolific studios fall below the industry average, including **Studio Deen** (**-0.01** across 101 series), **SILVER LINK.** (**-0.12** across 69 series), and **LIDENFILMS** (**-0.20** across 57 series).
+
+---
+
+### Figure 3: Score Consistency Among Top Studios (Distribution)
+
+```{r fig3-distribution}
+top_10_studios <- top_15_median %>% slice_head(n = 10) %>% pull(lead_studio)
+
+anime_clean %>%
+  filter(lead_studio %in% top_10_studios) %>%
+  ggplot(aes(x = score, y = reorder(lead_studio, score, FUN = median))) +
+  geom_boxplot(fill = "#B0E2FF", color = "#27408B", outlier.alpha = 0.6) +
+  geom_vline(xintercept = industry_mean, linetype = "dashed", color = "#030303") +
+  labs(
+    title = "Score Consistency Across the Top 10 Ranked Studios",
+    subtitle = "Tighter boxes indicate consistent quality; dashed line = industry mean (7.05)",
+    x = "MyAnimeList Score",
+    y = NULL,
+    caption = "Source: MyAnimeList Top 15,000 Dataset"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    plot.title.position = "plot",
+    plot.caption.position = "plot",
+    plot.title = element_text(face = "bold", size = 12.5),
+    plot.subtitle = element_text(size = 9.5),
+    plot.caption = element_text(size = 8.5, hjust = 0),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+```
+
+* **Design Justification:** Horizontal **boxplots** reveal spread, skewness, and outliers that summary means and medians conceal. Including a vertical dashed reference line at the `7.05` industry mean allows viewers to see what proportion of each studio's catalog clears the industry benchmark.
+* **Findings:** While **ufotable** has the highest median (**8.12**), its interquartile range is noticeably wider than **Kyoto Animation**'s. **Kyoto Animation** exhibits the tightest interquartile spread and lowest standard deviation (**0.48**) among all top studios—nearly its entire catalog scores above the `7.05` industry mean. Conversely, **Studio Pierrot** and **Bandai Namco Pictures** have lower quartiles extending well below `7.00`, showing that high-scoring flagship hits offset lower-rated filler or mid-tier series.
+
+---
+
+### Figure 4: Production Pacing Over Time (Time Series & Multivariate)
+
+```{r fig4-timeseries}
+focus_studios <- c("Kyoto Animation", "ufotable", "MAPPA", "Madhouse", "Bones", "A-1 Pictures")
+
+studio_trends <- anime_clean %>%
+  filter(lead_studio %in% focus_studios) %>%
+  count(lead_studio, year, name = "annual_releases") %>%
+  complete(lead_studio, year = 2005:2025, fill = list(annual_releases = 0))
+
+ggplot(studio_trends, aes(x = year, y = annual_releases)) +
+  geom_line(color = "#FF34B3", linewidth = 0.9) +
+  geom_point(color = "#FF34B3", size = 1.6) +
+  facet_wrap(~ lead_studio, ncol = 3) +
+  scale_x_continuous(breaks = seq(2005, 2025, 5)) +
+  scale_y_continuous(breaks = seq(0, 12, 3)) +
+  labs(
+    title = "Annual TV Production Pacing Across Six Major Studios (2005–2025)",
+    subtitle = "Comparing boutique output (Kyoto Animation, ufotable) vs. high-volume studios (A-1 Pictures, MAPPA)",
+    x = "Release Year",
+    y = "TV Series Released",
+    caption = "Source: MyAnimeList Top 15,000 Dataset"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    plot.title.position = "plot",
+    plot.caption.position = "plot",
+    plot.title = element_text(face = "bold", size = 12.5),
+    plot.subtitle = element_text(size = 9.5),
+    plot.caption = element_text(size = 8.5, hjust = 0),
+    panel.grid.minor = element_blank(),
+    strip.text = element_text(face = "bold"),
+    panel.spacing.x = unit(1.2, "lines")
+  )
+```
+
+* **Design Justification:** Plotting six studio timelines on a single coordinate plane creates an unreadable "spaghetti chart." Applying the Gestalt principles of **proximity** and **common scale** via **small multiples** (`facet_wrap`) lets reviewers compare trajectories cleanly across shared axes. Explicitly completing zero-release years (`complete(..., fill = list(annual_releases = 0))`) ensures uniform 1-year intervals on the x-axis.
+* **Findings:** The small multiples highlight clear structural eras in anime production:
+  * **Boutique Stability:** **Kyoto Animation** and **ufotable** rarely exceed 1–3 TV series in any given year, sustaining the high quality consistency seen in Figure 3.
+  * **Generational Handoffs:** **Madhouse** peaked at 11–12 TV series annually between 2006 and 2008 before scaling back; **A-1 Pictures** surged to a peak of 12 TV releases in 2015; and **MAPPA** ramped up aggressively after its founding, peaking at 7 qualifying TV series in 2020.
+
+---
+
+## 3. Conclusion
+
+Across 3,231 TV anime released between 2005 and 2025, production volume and critical reception follow distinct operational trade-offs. While several prolific studios (**Bones**, **Production I.G**, **MAPPA**, and **A-1 Pictures**) maintain mean scores well above the `7.05` industry average, extreme annual output frequently introduces wider score variance or drags high-volume studios below average (**LIDENFILMS**, **SILVER LINK.**). By contrast, boutique studios like **Kyoto Animation** and **ufotable** cap annual releases at 1–3 TV series, achieving the highest median ratings and tightest quality consistency in the dataset.
+
+---
+
+## 4. AI Use Statement
+
+I used **Google Gemini** during the planning phases of this project to brainstorm anime research questions aligned with the course rubric, structure the R Markdown layout, and troubleshoot `ggplot2` formatting issues (such as preventing title/caption clipping and filling zero-release years in `tidyr::complete()`). I independently selected and downloaded the MyAnimeList dataset from Kaggle, chose the filtering criteria (`scored_by >= 1000`, `n_series >= 15`, `2005–2025`), selected all custom color palettes and studio comparisons, verified all summary statistics and figures in RStudio, deployed the final HTML page to GitHub Pages, and wrote the visual interpretations and design justifications.
